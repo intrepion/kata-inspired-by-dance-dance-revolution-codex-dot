@@ -85,4 +85,44 @@ test('route activation, focus interruption and tutorial preserve playable overla
  assert.ok(stored.records['glass-1'].score>0);
  assert.match(el('record').textContent,/PERSONAL BEST/);
 
+ // Recover from locked audio without leaving the calibration panel half-started.
+ allow=false;
+ context.state='suspended';
+ await el('calibrate').onclick();
+ assert.match(el('overlay-text').textContent,/Audio unavailable/);
+ assert.match(el('overlay-title').textContent,/Your route awaits/);
+ allow=true;
+ await el('calibrate').onclick();
+ el('overlay').pointerdown({preventDefault:nop});
+ handlers.keydown({code:'Escape'});
+ assert.match(el('overlay-title').textContent,/Your route awaits/);
+
+ await el('calibrate').onclick();
+ handlers.blur();
+ assert.match(el('overlay-text').textContent,/Interrupted/);
+ assert.equal(stored.offset,20);
+
+ // Settings still work in memory when local persistence fails.
+ localStorage.setItem=()=>{throw Error('Quota unavailable');};
+ el('lead').value='2.3';el('lead').oninput();
+ assert.equal(el('lead-value').textContent,'2.3 s');
+ assert.match(el('storage').textContent,/Storage unavailable/);
+ el('offset').value='-15';el('offset').oninput();
+ assert.equal(el('offset-value').textContent,'-15 ms');
+ assert.equal(stored.offset,20);
+
+ el('start').onclick();await flushed();
+ const chosen=el('route-label').textContent;
+ route.dataset.route='0';route.onclick();
+ level.dataset.level='0';level.onclick();
+ assert.equal(el('route-label').textContent,chosen,'a live route cannot be replaced by changing menu selection');
+ handlers.keydown({code:'Escape'});
+ assert.equal(el('status').textContent,'PAUSED');
+ handlers.keydown({code:'Escape'});await flushed();
+ assert.equal(el('status').textContent,'SIGNAL LIVE');
+ pad[0].pointerdown({preventDefault:nop,pointerId:13});
+ pad[0].pointercancel({pointerId:13});
+ handlers.blur();
+ assert.equal(el('status').textContent,'PAUSED');
+
 });
