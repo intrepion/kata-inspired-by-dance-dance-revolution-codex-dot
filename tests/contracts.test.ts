@@ -12,3 +12,18 @@ test('calibration requires six unique samples and uses median/clamp',()=>{const 
 test('older audio activation is invalid after pause/restart/menu generation',async()=>{const g=new Generation();const old=g.next();const deferred=Promise.resolve().then(()=>g.valid(old));g.next();assert.equal(await deferred,false);const newer=g.next();assert.equal(g.valid(newer),true);});
 test('malformed and future saves fall back; invalid records cannot poison display',()=>{assert.deepEqual(readSave({getItem:()=>'{',setItem:()=>{}}),defaults());assert.deepEqual(normalize({version:2}),defaults());const s=normalize({version:1,offset:999,volume:NaN,records:{'copper-0':{score:10,grade:'S',combo:1,accuracy:1},'glass-0':{score:Infinity,grade:'A',combo:0,accuracy:1},oops:{score:1}}});assert.equal(s.offset,200);assert.equal(s.volume,.65);assert.equal(Object.keys(s.records).length,1);});
 test('save round trip and denied storage are safe',()=>{let value='';const store={getItem:()=>value,setItem:(_k:string,v:string)=>{value=v;}};const s=defaults();s.offset=25;s.records['after-2']={score:12500,grade:'B',combo:12,accuracy:.75};assert.equal(writeSave(store,s),true);assert.deepEqual(readSave(store),s);assert.equal(writeSave({getItem:()=>null,setItem:()=>{throw Error('denied');}},s),false);});
+
+test('a calibration tap outside the tolerance does not reserve the click',()=>{
+ const calibration=new Calibration(10);
+ assert.equal(calibration.tap(10.28),false);
+ assert.deepEqual(calibration.samples,[]);
+ assert.equal(calibration.tap(10.02),true);
+ assert.equal(calibration.samples.length,1);
+});
+
+test('valid options are restored without a usable score-record collection',()=>{
+ for(const records of [undefined,0,'invalid']){
+  const save=normalize({version:1,volume:.4,offset:20,lead:2.2,reduced:true,records});
+  assert.deepEqual(save,{version:1,volume:.4,offset:20,lead:2.2,reduced:true,records:{}});
+ }
+});

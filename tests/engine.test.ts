@@ -23,3 +23,32 @@ test('energy failure freezes scoring and grade',()=>{const e=new Engine(Array.fr
 test('releasing an active hold after failure cannot revive energy or award points',()=>{const e=new Engine([{id:0,lane:1,time:0,end:20},...Array.from({length:13},(_,i)=>({id:i+1,lane:0 as const,time:i+1}))]);e.press(1,0);e.update(14);assert.equal(e.failed,true);const score=e.score;e.release(1,20);assert.equal(e.score,score);assert.equal(e.energy,0);});
 test('early boundaries mirror late judgment windows and cannot be hit outside the window',()=>{for(const [delta,points]of [[-.045,1000],[-.09,750],[-.14,400],[-.141,0]]as const){const e=new Engine([{id:0,lane:0,time:1}]);e.press(0,1+delta);assert.equal(e.score,points);}});
 test('a held lane and a different head coexist without stealing the tail',()=>{const e=new Engine([{id:0,lane:0,time:1,end:2},{id:1,lane:3,time:1.5}]);e.press(0,1);e.press(3,1.5);e.release(3,1.6);e.release(0,2);assert.equal(e.score,3000);assert.equal(e.counts.HOLD,1);});
+
+test('grade bands measure judged notes and do not divide by zero on an empty chart',()=>{
+ for(const {offset,accuracy,grade} of [
+  {offset:.08,accuracy:.875,grade:'A'},
+  {offset:.12,accuracy:.7,grade:'B'},
+  {offset:undefined,accuracy:.5,grade:'C'},
+ ]){
+  const e=new Engine([{id:1,lane:0,time:1},{id:2,lane:1,time:2}]);
+  e.press(0,1);
+  if(offset!==undefined)e.press(1,2+offset);
+  e.update(3);
+  assert.equal(e.accuracy,accuracy);
+  assert.equal(e.grade,grade);
+ }
+ const rough=new Engine([{id:1,lane:0,time:1}]);rough.press(0,1.12);
+ assert.equal(rough.accuracy,.4);assert.equal(rough.grade,'D');
+ const empty=new Engine([]);assert.equal(empty.maximum,0);assert.equal(empty.accuracy,0);assert.equal(empty.grade,'D');
+});
+
+test('a late press that exhausts energy while catching up cannot hit the next note',()=>{
+ const expired=Array.from({length:13},(_,id)=>({id,lane:1 as const,time:id}));
+ const e=new Engine([...expired,{id:13,lane:0,time:14}]);
+ e.press(0,14);
+ assert.equal(e.failed,true);
+ assert.equal(e.score,0);
+ assert.equal(e.counts.MISS,13);
+ assert.equal(e.counts.PERFECT,0);
+ assert.equal(e.down.size,0);
+});
