@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routes,chart} from '../../src/charts.ts';
+import {defaults} from '../../src/save.ts';
 test('route activation, focus interruption and tutorial preserve playable overlay state',async()=>{
  const nodes=new Map(),handlers={},docHandlers={};
- let context, frame, allow=false, stored;
+ let context, frame, allow=false, stored, deferred, holdActivation=false;
+ const prior={...defaults(),records:{'glass-1':{score:1,grade:'D',combo:1,accuracy:.01}}};
  const oscillatorSchedules=[];
  const nop=()=>{};
  const ctx=new Proxy({},{get:(o,k)=>o[k]??nop});
@@ -11,7 +13,7 @@ test('route activation, focus interruption and tutorial preserve playable overla
  class AudioContext {
    constructor(){context=this;}
    state='suspended'; currentTime=12; sampleRate=8000; destination={};
-   async resume(){this.state=allow?'running':'suspended';}
+   async resume(){if(holdActivation)await new Promise(resolve=>deferred=resolve);this.state=allow?'running':'suspended';}
    createGain(){return {...node(),gain:{setTargetAtTime:nop,setValueAtTime:nop,exponentialRampToValueAtTime:nop}};}
    createBuffer(_,size){const samples=[new Float32Array(size),new Float32Array(size)];return {getChannelData:i=>samples[i]};}
    createBufferSource(){return node();}
@@ -29,10 +31,17 @@ test('route activation, focus interruption and tutorial preserve playable overla
    querySelectorAll:s=>s==='[data-lane]'||s==='.pads button'?pad:s==='[data-route]'?[route]:s==='[data-level]'?[level]:s==='[data-route],[data-level]'?[route,level]:[],
    addEventListener:(n,f)=>docHandlers[n]=f};
  Object.assign(globalThis,{document, window:{addEventListener:(n,f)=>handlers[n]=f},AudioContext,
-   devicePixelRatio:1,requestAnimationFrame(f){frame=f},localStorage:{getItem:()=>null,setItem(k,v){assert.equal(k,'switchyard-v1');stored=JSON.parse(v)}}});
+   devicePixelRatio:1,requestAnimationFrame(f){frame=f},localStorage:{getItem:()=>JSON.stringify(prior),setItem(k,v){assert.equal(k,'switchyard-v1');stored=JSON.parse(v)}}});
  await import('../../src/main.ts');
  const flushed=()=>new Promise(resolve=>setImmediate(resolve));
  assert.match(el('overlay-title').textContent,/Your route awaits/);
+ pad[0].pointerdown({preventDefault:nop,pointerId:99});
+ pad[0].pointerup({pointerId:99});
+ el('pause').onclick();
+ el('overlay').pointerdown({preventDefault(){assert.fail('inactive calibration listener');}});
+ docHandlers.visibilitychange();
+ handlers.keydown({code:'Escape'});
+ handlers.keydown({code:'KeyZ'});
  el('start').onclick(); await flushed();
  assert.match(el('overlay-text').textContent,/Audio is unavailable/);assert.equal(el('overlay').hidden,false);
  allow=true;el('start').onclick();await flushed();
@@ -82,7 +91,7 @@ test('route activation, focus interruption and tutorial preserve playable overla
  }
  context.currentTime=zero+34*60/routes[1].bpm+.05;frame();
  assert.match(el('overlay-title').textContent,/Route complete/);
- assert.ok(stored.records['glass-1'].score>0);
+ assert.ok(stored.records['glass-1'].score>prior.records['glass-1'].score);
  assert.match(el('record').textContent,/PERSONAL BEST/);
 
  // Recover from locked audio without leaving the calibration panel half-started.
@@ -124,5 +133,80 @@ test('route activation, focus interruption and tutorial preserve playable overla
  pad[0].pointercancel({pointerId:13});
  handlers.blur();
  assert.equal(el('status').textContent,'PAUSED');
+ frame();
+ assert.ok(Number.isFinite(Number(el('field').dataset.songTime)));
 
+ globalThis.devicePixelRatio=0;frame();
+ assert.equal(el('field').width,600);
+ context.state='suspended';allow=false;
+ el('pause').onclick();await flushed();
+ assert.equal(el('status').textContent,'PAUSED');
+ assert.match(el('overlay-text').textContent,/Audio activation failed/);
+ allow=true;holdActivation=true;
+ el('pause').onclick();assert.equal(el('status').textContent,'STARTING');
+ el('exit').onclick();deferred();await flushed();
+ assert.equal(el('status').textContent,'MENU');
+ el('start').onclick();assert.equal(el('status').textContent,'STARTING');
+ handlers.blur();deferred();await flushed();
+ assert.equal(el('status').textContent,'MENU');
+ assert.match(el('overlay-text').textContent,/Interrupted/);
+
+ // A canceled activation that rejects later must not replace the menu.
+ allow=false;
+ el('start').onclick();el('exit').onclick();deferred();await flushed();
+ assert.match(el('overlay-title').textContent,/Your route awaits/);
+ assert.doesNotMatch(el('overlay-text').textContent,/Audio is unavailable/);
+
+ const staleCalibration=el('calibrate').onclick();
+ el('exit').onclick();deferred();await staleCalibration;
+ assert.match(el('overlay-title').textContent,/Your route awaits/);
+ assert.doesNotMatch(el('overlay-text').textContent,/Audio unavailable/);
+ allow=true;
+
+ const calibration=el('calibrate').onclick();
+ assert.equal(el('status').textContent,'STARTING');
+ el('help').onclick();
+ deferred();await calibration;
+ assert.equal(el('status').textContent,'MENU');
+ el('close-help').onclick();
+ holdActivation=false;
+ await el('calibrate').onclick();
+ context.state='suspended';frame();
+ assert.equal(el('status').textContent,'MENU');
+ assert.match(el('overlay-text').textContent,/Interrupted/);
+
+ await el('calibrate').onclick();
+ const negative=oscillatorSchedules.at(-12);
+ for(let i=0;i<6;i++){
+  context.currentTime=negative+i*.6-.04;
+  el('overlay').pointerdown({preventDefault:nop});
+ }
+ context.currentTime=negative+8;frame();
+ assert.match(el('overlay-text').textContent,/-40 ms offset saved/);
+
+ el('start').onclick();await flushed();
+ el('help').onclick();aDialog();
+ el('tutorial-done').onclick();
+ el('pause').onclick();await flushed();
+ assert.equal(el('status').textContent,'SIGNAL LIVE');
+ el('pause').onclick();assert.equal(el('status').textContent,'PAUSED');
+ el('start').onclick();await flushed();
+
+ // Two physical sources owning one lane must not hit or release twice.
+ const held={code:'ArrowLeft',preventDefault:nop};
+ handlers.keydown(held);handlers.keydown(held);
+ handlers.keydown({...held,repeat:true});
+ pad[0].pointerdown({preventDefault:nop,pointerId:21});
+ pad[0].pointerup({pointerId:22});
+ pad[0].pointerup({pointerId:21});
+ handlers.keyup(held);
+ context.state='suspended';frame();
+ assert.equal(el('status').textContent,'PAUSED');
+
+ allow=true;
+ el('restart').onclick();await flushed();
+ context.currentTime+=60;frame();
+ assert.match(el('overlay-title').textContent,/Route failed \/ F/);
+ assert.ok(stored.records['glass-1'].score>0,'a failed replay must not replace the best score');
+ function aDialog(){assert.equal(el('tutorial').open,true);assert.equal(el('status').textContent,'PAUSED');}
 });
